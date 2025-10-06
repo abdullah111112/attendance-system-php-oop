@@ -1,0 +1,154 @@
+CREATE TABLE users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(100) NOT NULL,
+  password VARCHAR(255) NOT NULL,
+  role ENUM('admin','user') DEFAULT 'user'
+);
+CREATE TABLE attendance (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  date DATE NOT NULL,
+  status VARCHAR(50) NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+<?php
+$host = "localhost";
+$db_name = "attendance_db";
+$username = "root";
+$password = "";
+
+try {
+    $conn = new PDO("mysql:host=$host;dbname=$db_name", $username, $password);
+    $conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+} catch(PDOException $e) {
+    echo "Connection failed: " . $e->getMessage();
+}
+?>
+<?php
+class User {
+    private $conn;
+    private $table = "users";
+
+    public function __construct($db) {
+        $this->conn = $db;
+    }
+
+    public function login($username, $password) {
+        $query = "SELECT * FROM " . $this->table . " WHERE username = :username";
+        $stmt = $this->conn->prepare($query);
+        $stmt->bindParam(':username', $username);
+        $stmt->execute();
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if ($user && password_verify($password, $user['password'])) {
+            session_start();
+            $_SESSION['user_id'] = $user['id'];
+            $_SESSION['role'] = $user['role'];
+            return true;
+        }
+        return false;
+    }
+
+    public function register($username, $password, $role = 'user') {
+        $hashed = password_hash($password, PASSWORD_DEFAULT);
+        $stmt = $this->conn->prepare("INSERT INTO " . $this->table . " (username,password,role) VALUES (:username,:password,:role)");
+        $stmt->bindParam(':username', $username);
+        $stmt->bindParam(':password', $hashed);
+        $stmt->bindParam(':role', $role);
+        return $stmt->execute();
+    }
+}
+?>
+<?php
+class Attendance {
+    private $conn;
+    private $table = "attendance";
+
+    public function __construct($db) {
+        $this->conn = $db;
+    }
+
+    // عرض الحضور
+    public function viewAll() {
+        $stmt = $this->conn->prepare("SELECT a.*, u.username FROM attendance a JOIN users u ON a.user_id = u.id");
+        $stmt->execute();
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    // إضافة حضور (Admin فقط)
+    public function add($user_id, $date, $status) {
+        $stmt = $this->conn->prepare("INSERT INTO attendance(user_id,date,status) VALUES(:user_id,:date,:status)");
+        $stmt->bindParam(':user_id', $user_id);
+        $stmt->bindParam(':date', $date);
+        $stmt->bindParam(':status', $status);
+        return $stmt->execute();
+    }
+
+    // تعديل الحضور
+    public function update($id, $status) {
+        $stmt = $this->conn->prepare("UPDATE attendance SET status = :status WHERE id = :id");
+        $stmt->bindParam(':status', $status);
+        $stmt->bindParam(':id', $id);
+        return $stmt->execute();
+    }
+
+    // حذف الحضور
+    public function delete($id) {
+        $stmt = $this->conn->prepare("DELETE FROM attendance WHERE id = :id");
+        $stmt->bindParam(':id', $id);
+        return $stmt->execute();
+    }
+}
+?>
+<?php
+session_start();
+include 'config/dbconnect.php';
+include 'classes/User.php';
+
+$user = new User($conn);
+
+if(isset($_POST['login'])) {
+    $username = $_POST['username'];
+    $password = $_POST['password'];
+    if($user->login($username, $password)) {
+        header("Location: index.php");
+    } else {
+        echo "اسم المستخدم أو كلمة المرور خاطئة";
+    }
+}
+?>
+
+<form method="post">
+    Username: <input type="text" name="username" required><br>
+    Password: <input type="password" name="password" required><br>
+    <button type="submit" name="login">Login</button>
+</form>
+<?php
+session_start();
+if(!isset($_SESSION['user_id'])) die("يجب تسجيل الدخول أولاً");
+
+include '../config/dbconnect.php';
+include '../classes/Attendance.php';
+
+$att = new Attendance($conn);
+$records = $att->viewAll();
+
+foreach($records as $row) {
+    echo "User: ".$row['username']." | Date: ".$row['date']." | Status: ".$row['status']."<br>";
+}
+?>
+<?php
+session_start();
+if(!isset($_SESSION['user_id']) || $_SESSION['role'] != 'admin') {
+    die("ليس لديك صلاحية الوصول لهذه الصفحة");
+}
+
+include '../config/dbconnect.php';
+include '../classes/Attendance.php';
+
+$att = new Attendance($conn);
+$att->add(2, '2025-10-06', 'Present');
+
+echo "تمت إضافة الحضور بنجاح!";
+?>
+
